@@ -205,7 +205,6 @@ devices:
         mode: "01"
         pid: "24"
         formula: "(a*256+b)/65535"
-        state_class: measurement
         accuracy_decimals: 4
         entity_category: diagnostic
         update_interval: 5s
