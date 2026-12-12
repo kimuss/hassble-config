@@ -129,40 +129,95 @@ devices:
 
       # fuel_rate (PID 5E) rimosso: non supportato dalla centralina
 
-      # ---------------- DIAGNOSTICA TEMPORANEA ----------------
-      # Mappe dei PID standard supportati (bitmask a 32 bit).
-      # Servono una volta sola: annota i 4 numeri e poi disattivali.
-      - key: pid_support_01_20
+      # ---------------- Spia motore e codici errore (PID 01) ----------------
+      - key: mil_on                 # 1 = spia motore accesa, 0 = spenta
         mode: "01"
-        pid: "00"
-        decode: { offset: 0, length: 4, type: uint32, endian: big }
+        pid: "01"
+        decode: { offset: 0, length: 1, type: uint8, bitmask: 128, scale: 0.0078125 }
         entity_category: diagnostic
-        update_interval: 600s
-        publish: { on_change_only: false, min_interval: 60s }
+        update_interval: 60s
+        publish: { heartbeat: 10m }
 
-      - key: pid_support_21_40
+      - key: dtc_count              # numero di codici errore memorizzati
         mode: "01"
-        pid: "20"
-        decode: { offset: 0, length: 4, type: uint32, endian: big }
+        pid: "01"
+        decode: { offset: 0, length: 1, type: uint8, bitmask: 127 }
         entity_category: diagnostic
-        update_interval: 600s
-        publish: { on_change_only: false, min_interval: 60s }
+        update_interval: 60s
+        publish: { heartbeat: 10m }
 
-      - key: pid_support_41_60
-        mode: "01"
-        pid: "40"
-        decode: { offset: 0, length: 4, type: uint32, endian: big }
+      # ---------------- Codici errore memorizzati (modo 03) - SPERIMENTALE -----
+      # Risposta ELM su CAN: 43 <numero DTC> <DTC1 2 byte> <DTC2 2 byte> ...
+      # Il valore e' il codice in forma numerica (es. P0672 = 0x0672 = 1650);
+      # la conversione in "P0672" la fa Home Assistant.
+      # Se non ci sono errori il sensore non si aggiorna: in HA va letto
+      # insieme a dtc_count (PID 01), che invece torna a 0.
+      - key: dtc_1
+        mode: "03"
+        pid: ""
+        formula: "b*256+c"
         entity_category: diagnostic
-        update_interval: 600s
-        publish: { on_change_only: false, min_interval: 60s }
+        update_interval: 120s
+        publish: { heartbeat: 10m }
 
-      - key: pid_support_61_80
+      - key: dtc_2
+        mode: "03"
+        pid: ""
+        formula: "d*256+e"
+        entity_category: diagnostic
+        update_interval: 120s
+        publish: { heartbeat: 10m }
+
+      # ---------------- EGR e pedale ----------------
+      - key: egr_commanded
         mode: "01"
-        pid: "60"
-        decode: { offset: 0, length: 4, type: uint32, endian: big }
+        pid: "2C"
+        formula: "a*100/255"
+        unit: "%"
+        state_class: measurement
+        update_interval: 10s
+        publish: { deadband: 3 }
+
+      - key: egr_error
+        mode: "01"
+        pid: "2D"
+        formula: "a*100/128-100"
+        unit: "%"
+        state_class: measurement
+        entity_category: diagnostic
+        update_interval: 10s
+        publish: { deadband: 3 }
+
+      - key: accelerator_pedal
+        mode: "01"
+        pid: "49"
+        formula: "a*100/255"
+        unit: "%"
+        state_class: measurement
+        update_interval: 5s
+        publish: { min_interval: 5s, deadband: 3 }
+
+      # ---------------- Per calcolare il consumo (DA VERIFICARE) ----------------
+      # Lambda della sonda (PID 24) espresso come frazione del fondo scala.
+      # Lambda reale = lambda_raw * lambda_max (PID 4F). Il calcolo in L/h
+      # lo faccio in Home Assistant appena confermati i valori.
+      - key: lambda_raw
+        mode: "01"
+        pid: "24"
+        formula: "(a*256+b)/65535"
+        state_class: measurement
+        accuracy_decimals: 4
+        entity_category: diagnostic
+        update_interval: 5s
+        publish: { min_interval: 5s, deadband: 0.002 }
+
+      - key: lambda_max             # fondo scala del lambda (fisso)
+        mode: "01"
+        pid: "4F"
+        formula: "a"
         entity_category: diagnostic
         update_interval: 600s
-        publish: { on_change_only: false, min_interval: 60s }
+        publish: { on_change_only: false, min_interval: 300s }
 
       # ---------------- DPF - VAG EA189 (UDS 22 su 7E0) ----------------
       # Candidati della community per i motori EA189 (03L / EDC17).
@@ -205,19 +260,8 @@ devices:
         update_interval: 15s
         publish: { deadband: 5 }
 
-      # Km dall'ultima rigenerazione: non e' chiaro se il dato e' a 24 o
-      # 32 bit, quindi lo leggo in entrambi i modi. Tieni quello sensato
-      # (di solito tra 0 e qualche centinaio di km) e disattiva l'altro.
-      - key: dpf_km_since_regen_24
-        mode: "22"
-        pid: "1156"
-        formula: "(a*65536+b*256+c)/1000"
-        unit: "km"
-        state_class: measurement
-        accuracy_decimals: 1
-        update_interval: 120s
-
-      - key: dpf_km_since_regen_32
+      # Km dall'ultima rigenerazione: verificato a 32 bit sulla tua Yeti
+      - key: dpf_km_since_regen
         mode: "22"
         pid: "1156"
         decode: { offset: 0, length: 4, type: uint32, endian: big, scale: 0.001 }
