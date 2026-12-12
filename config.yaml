@@ -90,10 +90,7 @@ devices:
         update_interval: 30s
         publish: { deadband: 0.1, heartbeat: 10m }
 
-      - key: fuel_level
-        preset: fuel_level          # PID 2F: da verificare
-        update_interval: 60s
-        publish: { deadband: 1.0, min_interval: 60s, heartbeat: 10m }
+      # fuel_level (PID 2F) rimosso: la centralina motore non lo fornisce
 
       - key: run_time
         preset: run_time
@@ -130,23 +127,50 @@ devices:
         entity_category: diagnostic
         update_interval: 300s
 
-      - key: fuel_rate
-        mode: "01"
-        pid: "5E"                   # spesso NON supportato sui VAG 2014
-        formula: "(a*256+b)/20"
-        unit: "L/h"
-        state_class: measurement
-        accuracy_decimals: 1
-        update_interval: 5s
-        publish: { min_interval: 5s, deadband: 0.2 }
+      # fuel_rate (PID 5E) rimosso: non supportato dalla centralina
 
-      # ---------------- VAG modalita' 22 - DA TESTARE ----------------
-      # Sola lettura: se il DID non esiste la centralina risponde
-      # "non supportato" e il sensore resta vuoto. Nessun rischio.
+      # ---------------- DIAGNOSTICA TEMPORANEA ----------------
+      # Mappe dei PID standard supportati (bitmask a 32 bit).
+      # Servono una volta sola: annota i 4 numeri e poi disattivali.
+      - key: pid_support_01_20
+        mode: "01"
+        pid: "00"
+        decode: { offset: 0, length: 4, type: uint32, endian: big }
+        entity_category: diagnostic
+        update_interval: 600s
+        publish: { on_change_only: false, min_interval: 60s }
+
+      - key: pid_support_21_40
+        mode: "01"
+        pid: "20"
+        decode: { offset: 0, length: 4, type: uint32, endian: big }
+        entity_category: diagnostic
+        update_interval: 600s
+        publish: { on_change_only: false, min_interval: 60s }
+
+      - key: pid_support_41_60
+        mode: "01"
+        pid: "40"
+        decode: { offset: 0, length: 4, type: uint32, endian: big }
+        entity_category: diagnostic
+        update_interval: 600s
+        publish: { on_change_only: false, min_interval: 60s }
+
+      - key: pid_support_61_80
+        mode: "01"
+        pid: "60"
+        decode: { offset: 0, length: 4, type: uint32, endian: big }
+        entity_category: diagnostic
+        update_interval: 600s
+        publish: { on_change_only: false, min_interval: 60s }
+
+      # ---------------- DPF - VAG EA189 (UDS 22 su 7E0) ----------------
+      # Candidati della community per i motori EA189 (03L / EDC17).
+      # Sola lettura: se il DID non esiste il sensore resta vuoto.
       - key: dpf_soot_calc
         mode: "22"
-        pid: "208B"
-        formula: "(a*256+b)*0.01"
+        pid: "114F"
+        formula: "(a*256+b)/100"
         unit: "g"
         state_class: measurement
         accuracy_decimals: 1
@@ -154,9 +178,50 @@ devices:
 
       - key: dpf_soot_meas
         mode: "22"
-        pid: "208C"
-        formula: "(a*256+b)*0.01"
+        pid: "114E"
+        decode: { offset: 0, length: 2, type: int16, endian: big, scale: 0.01 }
         unit: "g"
         state_class: measurement
         accuracy_decimals: 1
         update_interval: 60s
+
+      - key: dpf_temp_in
+        mode: "22"
+        pid: "11B2"
+        formula: "(a*256+b-2731)/10"
+        unit: "°C"
+        device_class: temperature
+        state_class: measurement
+        update_interval: 15s
+        publish: { deadband: 5 }
+
+      - key: dpf_temp_out
+        mode: "22"
+        pid: "10F9"
+        formula: "(a*256+b-2731)/10"
+        unit: "°C"
+        device_class: temperature
+        state_class: measurement
+        update_interval: 15s
+        publish: { deadband: 5 }
+
+      # Km dall'ultima rigenerazione: non e' chiaro se il dato e' a 24 o
+      # 32 bit, quindi lo leggo in entrambi i modi. Tieni quello sensato
+      # (di solito tra 0 e qualche centinaio di km) e disattiva l'altro.
+      - key: dpf_km_since_regen_24
+        mode: "22"
+        pid: "1156"
+        formula: "(a*65536+b*256+c)/1000"
+        unit: "km"
+        state_class: measurement
+        accuracy_decimals: 1
+        update_interval: 120s
+
+      - key: dpf_km_since_regen_32
+        mode: "22"
+        pid: "1156"
+        decode: { offset: 0, length: 4, type: uint32, endian: big, scale: 0.001 }
+        unit: "km"
+        state_class: measurement
+        accuracy_decimals: 1
+        update_interval: 120s
