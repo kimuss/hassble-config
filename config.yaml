@@ -2,6 +2,645 @@
 # Adattatore: Vgate iCar Pro BLE 4.0 (nome BLE "IOS-Vlink")
 # Va messo nella radice di un repository GitHub, con questo nome esatto: config.yaml
 #
+# ====================  CONFIG v9  (13/12/2026)  =====================
+#
+# Storico versioni:
+#   v1  primi 18 sensori, UUID iCar Pro (18F0 / 2AF0 / 2AF1)
+#   v2  DPF con codici EA189 (114F, 114E, 11B2, 10F9, 1156);
+#       tolti livello carburante (2F) e consumo (5E), non supportati
+#   v3  spia motore, numero errori, EGR, pedale, lambda;
+#       km da rigenerazione DPF solo a 32 bit
+#   v4  tolti dtc_1/dtc_2 (modo 03 non supportato dall'app);
+#       lambda_raw/lambda_max sostituiti dal test o2_s1_raw;
+#       percentuali arrotondate all'intero
+#   v5  tolto o2_s1_raw (lambda sempre 0, anche in Car Scanner);
+#       heartbeat 30s su giri/velocita/MAF/carico per i calcoli in HA
+#   v6  ATAT2 (timeout adattivo) e ATCRA7E8 (solo centralina motore);
+#       se dopo l'aggiornamento non arrivano piu' dati, torna alla v5
+#   v7  dati dal log di Car Scanner (profilo EA189):
+#       + injection_quantity (1047) per un consumo come il computer di bordo
+#       + oil_temp (1169), dpf_diff_pressure (14F5) - da confermare
+#       + dpf_ash (178C), dpf_time_since_regen (115E)
+#       giri/velocita' ogni secondo con heartbeat 10s (serve per capire
+#       subito quando l'auto e' spenta); turbo e pedale ogni 2s
+#       se i valori arrivano "a scatti" o in ritardo: rimetti 2s su
+#       rpm/speed (e' il bluetooth che non ce la fa)
+#   v7.1 aggiunto state_class a dpf_ash e dpf_time_since_regen (avvisi app)
+#   v8  codici CONFERMATI con CSV + "Tutti i sensori" di Car Scanner:
+#       - CORRETTO injection_quantity: e' 1139 (1047 era la coppia motore)
+#       - CORRETTO oil_temp: e' 11BE (1169 era la pressione del gasolio)
+#       + fuel_rate (111A): consumo L/h calcolato dalla centralina
+#       + engine_torque (1047), dpf_soot_limit (11F6), odometer (16A9)
+#       + fuel_level e fuel_range dal QUADRO STRUMENTI (indirizzo 714):
+#         se dopo la v8 i dati del motore si bloccano, togli questi due
+#   v9  tre gruppi nuovi, confermati con i CSV delle 15:20 e 15:32:
+#       - motore: deviazione iniezione 4 cilindri, temperatura gasolio,
+#         gas di scarico prima del turbo, turbo reale/richiesto,
+#         gasolio dall'ultima rigenerazione, usura termica olio (quadro)
+#       - trazione 4x4 (Haldex, indirizzo 70F): 4 ruote, differenza
+#         avanti/dietro, inserimento, corrente, PWM, tensione
+#       - clima (indirizzo 746): compressore, pressione gas,
+#         aria dall'evaporatore, temperatura esterna, ventola
+#       Haldex e clima cambiano indirizzo a ogni lettura: se giri e
+#       velocita' diventano lenti, alza gli update_interval di questi
+#       gruppi (o cancella le 4 ruote)
+#
+# NB: la riga "version: 1" qui sotto e' la versione del FORMATO del
+#     file richiesta dall'app, NON la versione della configurazione.
+#     Deve restare 1.
+# ===================================================================
+
+version: 1
+
+defaults:
+  publish:
+    on_change_only: true
+    min_interval: 10s
+
+devices:
+  - id: skoda_yeti
+    name: "Skoda Yeti"
+    source: obd
+    obd:
+      # mac: "D2:E0:2F:8D:62:E1"   # opzionale: puoi associarlo dall'app
+      service_uuid: "18F0"         # iCar Pro BLE
+      tx_char_uuid: "2AF1"         # scrittura
+      rx_char_uuid: "2AF0"         # notify
+      tx_delay: 20ms
+      auto_connect: true
+      # comandi per tornare alla centralina motore dopo le letture del quadro
+      default_commands: ["ATSH7E0", "ATCRA7E8"]
+      # ATSP6 = CAN 11 bit 500 kbit/s (come rilevato da Car Scanner)
+      # ATSH7E0 = tutte le richieste alla centralina motore
+      # ATAT2   = timeout adattivo aggressivo: risposte piu' rapide
+      # ATCRA7E8 = ascolta solo le risposte della centralina motore
+      init_commands: ["ATZ", "ATE0", "ATL0", "ATS0", "ATH0", "ATSP6", "ATAT2", "ATSH7E0", "ATCRA7E8"]
+
+    sensors:
+      # ---------------- Guida (aggiornamento rapido) ----------------
+      # heartbeat 10s: anche a valore fermo HA riceve un dato ogni 10 s,
+      # cosi' il pacchetto capisce in ~25 s che l'auto e' stata spenta
+      - key: rpm
+        preset: rpm
+        update_interval: 1s
+        publish: { min_interval: 1s, deadband: 25, heartbeat: 10s }
+
+      - key: speed
+        preset: speed
+        update_interval: 1s
+        publish: { min_interval: 1s, deadband: 1, heartbeat: 10s }
+
+      # Consumo istantaneo calcolato dalla centralina (L/h) - UDS 22 111A.
+      # E' lo stesso dato di Car Scanner "[ECM] Instant fuel flow".
+      - key: fuel_rate
+        mode: "22"
+        pid: "111A"
+        formula: "(a*256+b)/100"
+        unit: "L/h"
+        state_class: measurement
+        accuracy_decimals: 2
+        update_interval: 2s
+        publish: { min_interval: 2s, deadband: 0.05, heartbeat: 30s }
+
+      # Quantita' iniettata (mg per iniezione) - UDS 22 1139
+      - key: injection_quantity
+        mode: "22"
+        pid: "1139"
+        decode: { offset: 0, length: 2, type: int16, endian: big, scale: 0.01 }
+        unit: "mg"
+        state_class: measurement
+        accuracy_decimals: 2
+        update_interval: 5s
+        publish: { min_interval: 5s, deadband: 0.3 }
+
+      # Coppia motore (Nm) - UDS 22 1047
+      - key: engine_torque
+        mode: "22"
+        pid: "1047"
+        decode: { offset: 0, length: 2, type: int16, endian: big, scale: 0.1 }
+        unit: "Nm"
+        state_class: measurement
+        accuracy_decimals: 0
+        update_interval: 3s
+        publish: { min_interval: 3s, deadband: 5 }
+
+      - key: engine_load
+        preset: engine_load
+        update_interval: 3s
+        publish: { min_interval: 3s, deadband: 3, heartbeat: 30s }
+
+      - key: boost_map
+        mode: "01"
+        pid: "0B"
+        formula: "a"
+        unit: "kPa"
+        device_class: pressure
+        state_class: measurement
+        update_interval: 2s
+        publish: { min_interval: 2s, deadband: 3 }
+
+      - key: maf
+        mode: "01"
+        pid: "10"
+        formula: "(a*256+b)/100"
+        unit: "g/s"
+        state_class: measurement
+        accuracy_decimals: 1
+        update_interval: 5s
+        publish: { min_interval: 5s, deadband: 1, heartbeat: 30s }
+
+      - key: rail_pressure
+        mode: "01"
+        pid: "23"
+        formula: "(a*256+b)*10/100"
+        unit: "bar"
+        device_class: pressure
+        state_class: measurement
+        update_interval: 10s
+        publish: { min_interval: 10s, deadband: 20 }
+
+      # ---------------- Temperature ----------------
+      - key: coolant_temp
+        preset: coolant_temp
+        update_interval: 15s
+
+      - key: intake_air_temp
+        preset: intake_air_temp
+        update_interval: 30s
+
+      - key: ambient_temp
+        preset: ambient_temp        # PID 46: se resta vuoto, non e' supportato
+        update_interval: 60s
+
+      # ---------------- Stato auto ----------------
+      - key: battery_voltage
+        preset: battery_voltage     # PID 42, tensione vista dalla centralina
+        update_interval: 30s
+        publish: { deadband: 0.1, heartbeat: 10m }
+
+      # fuel_level (PID 2F) rimosso: la centralina motore non lo fornisce
+
+      - key: run_time
+        preset: run_time
+        update_interval: 60s
+        publish: { min_interval: 60s }
+
+      - key: baro
+        mode: "01"
+        pid: "33"
+        formula: "a"
+        unit: "kPa"
+        device_class: pressure
+        state_class: measurement
+        entity_category: diagnostic
+        update_interval: 300s
+
+      - key: km_since_dtc_clear
+        mode: "01"
+        pid: "31"
+        formula: "a*256+b"
+        unit: "km"
+        device_class: distance
+        state_class: total_increasing
+        entity_category: diagnostic
+        update_interval: 300s
+
+      - key: km_with_mil
+        mode: "01"
+        pid: "21"
+        formula: "a*256+b"
+        unit: "km"
+        device_class: distance
+        state_class: measurement
+        entity_category: diagnostic
+        update_interval: 300s
+
+      # fuel_rate (PID 5E) rimosso: non supportato dalla centralina
+
+      # ---------------- Spia motore e codici errore (PID 01) ----------------
+      - key: mil_on                 # 1 = spia motore accesa, 0 = spenta
+        mode: "01"
+        pid: "01"
+        decode: { offset: 0, length: 1, type: uint8, bitmask: 128, scale: 0.0078125 }
+        entity_category: diagnostic
+        update_interval: 60s
+        publish: { heartbeat: 10m }
+
+      - key: dtc_count              # numero di codici errore memorizzati
+        mode: "01"
+        pid: "01"
+        decode: { offset: 0, length: 1, type: uint8, bitmask: 127 }
+        entity_category: diagnostic
+        update_interval: 60s
+        publish: { heartbeat: 10m }
+
+      # ---------------- EGR e pedale ----------------
+      - key: egr_commanded
+        mode: "01"
+        pid: "2C"
+        formula: "a*100/255"
+        unit: "%"
+        accuracy_decimals: 0
+        state_class: measurement
+        update_interval: 10s
+        publish: { deadband: 3 }
+
+      - key: egr_error
+        mode: "01"
+        pid: "2D"
+        formula: "a*100/128-100"
+        unit: "%"
+        accuracy_decimals: 0
+        state_class: measurement
+        entity_category: diagnostic
+        update_interval: 10s
+        publish: { deadband: 3 }
+
+      - key: accelerator_pedal
+        mode: "01"
+        pid: "49"
+        formula: "a*100/255"
+        unit: "%"
+        accuracy_decimals: 0
+        state_class: measurement
+        update_interval: 2s
+        publish: { min_interval: 2s, deadband: 3 }
+
+      # ---------------- DPF - VAG EA189 (UDS 22 su 7E0) ----------------
+      # Candidati della community per i motori EA189 (03L / EDC17).
+      # Sola lettura: se il DID non esiste il sensore resta vuoto.
+      - key: dpf_soot_calc
+        mode: "22"
+        pid: "114F"
+        formula: "(a*256+b)/100"
+        unit: "g"
+        state_class: measurement
+        accuracy_decimals: 1
+        update_interval: 60s
+
+      - key: dpf_soot_meas
+        mode: "22"
+        pid: "114E"
+        decode: { offset: 0, length: 2, type: int16, endian: big, scale: 0.01 }
+        unit: "g"
+        state_class: measurement
+        accuracy_decimals: 1
+        update_interval: 60s
+
+      - key: dpf_temp_in
+        mode: "22"
+        pid: "11B2"
+        formula: "(a*256+b-2731)/10"
+        unit: "°C"
+        device_class: temperature
+        state_class: measurement
+        update_interval: 15s
+        publish: { deadband: 5 }
+
+      - key: dpf_temp_out
+        mode: "22"
+        pid: "10F9"
+        formula: "(a*256+b-2731)/10"
+        unit: "°C"
+        device_class: temperature
+        state_class: measurement
+        update_interval: 15s
+        publish: { deadband: 5 }
+
+      # Km dall'ultima rigenerazione: verificato a 32 bit sulla tua Yeti
+      - key: dpf_km_since_regen
+        mode: "22"
+        pid: "1156"
+        decode: { offset: 0, length: 4, type: uint32, endian: big, scale: 0.001 }
+        unit: "km"
+        state_class: measurement
+        accuracy_decimals: 1
+        update_interval: 120s
+
+      # ---------------- Nuovi dal log Car Scanner EA189 (v7) ----------------
+      # Ceneri d'olio nel filtro: crescono piano per tutta la vita del DPF
+      - key: dpf_ash
+        mode: "22"
+        pid: "178C"
+        formula: "(a*256+b)/10"
+        unit: "g"
+        state_class: measurement
+        accuracy_decimals: 1
+        entity_category: diagnostic
+        update_interval: 600s
+
+      # Tempo di motore acceso dall'ultima rigenerazione (secondi -> minuti)
+      - key: dpf_time_since_regen
+        mode: "22"
+        pid: "115E"
+        decode: { offset: 0, length: 4, type: uint32, endian: big, scale: 0.0166667 }
+        unit: "min"
+        state_class: measurement
+        accuracy_decimals: 0
+        update_interval: 120s
+
+      # Pressione differenziale DPF (hPa) - confermata: 8 = 8 hPa
+      - key: dpf_diff_pressure
+        mode: "22"
+        pid: "14F5"
+        decode: { offset: 0, length: 2, type: int16, endian: big, scale: 1 }
+        unit: "hPa"
+        state_class: measurement
+        update_interval: 10s
+        publish: { min_interval: 10s, deadband: 2 }
+
+      # Temperatura olio motore - UDS 22 11BE (confermata: 67,3 °C)
+      - key: oil_temp
+        mode: "22"
+        pid: "11BE"
+        formula: "(a*256+b-2731)/10"
+        unit: "°C"
+        device_class: temperature
+        state_class: measurement
+        update_interval: 30s
+        publish: { deadband: 1 }
+
+      # Limite di fuliggine oltre cui parte la rigenerazione (g) - 11F6
+      # carico DPF % = dpf_soot_calc / dpf_soot_limit (come Car Scanner)
+      - key: dpf_soot_limit
+        mode: "22"
+        pid: "11F6"
+        formula: "(a*256+b)/100"
+        unit: "g"
+        state_class: measurement
+        accuracy_decimals: 2
+        entity_category: diagnostic
+        update_interval: 300s
+
+      # Chilometri totali letti dalla centralina motore - 16A9
+      - key: odometer
+        mode: "22"
+        pid: "16A9"
+        decode: { offset: 0, length: 4, type: uint32, endian: big, scale: 1 }
+        unit: "km"
+        device_class: distance
+        state_class: total_increasing
+        update_interval: 300s
+
+      # ---------------- Quadro strumenti (indirizzo 714 -> risposta 77E) ----------------
+      # Livello carburante come la lancetta (passi da 1/8 di litro) - 229A
+      - key: fuel_level
+        mode: "22"
+        pid: "229A"
+        pre_commands: ["ATSH714", "ATCRA77E"]
+        formula: "(a*256+b)/8"
+        unit: "L"
+        device_class: volume_storage
+        state_class: measurement
+        accuracy_decimals: 1
+        update_interval: 60s
+
+      # Autonomia mostrata dal computer di bordo (km) - 2294
+      - key: fuel_range
+        mode: "22"
+        pid: "2294"
+        pre_commands: ["ATSH714", "ATCRA77E"]
+        formula: "a*256+b"
+        unit: "km"
+        device_class: distance
+        state_class: measurement
+        update_interval: 60s
+
+      # =================== v9 - MOTORE (centralina 7E0) ===================
+      # Deviazione della quantita' iniettata per cilindro (mg): valori
+      # di adattamento, cambiano lentamente. Ordine di lettura VAG: 1-3-4-2
+      - key: inj_dev_cyl1
+        mode: "22"
+        pid: "10FF"
+        decode: { offset: 0, length: 2, type: int16, endian: big, scale: 0.01 }
+        unit: "mg"
+        state_class: measurement
+        accuracy_decimals: 2
+        update_interval: 300s
+      - key: inj_dev_cyl2
+        mode: "22"
+        pid: "1105"
+        decode: { offset: 0, length: 2, type: int16, endian: big, scale: 0.01 }
+        unit: "mg"
+        state_class: measurement
+        accuracy_decimals: 2
+        update_interval: 300s
+      - key: inj_dev_cyl3
+        mode: "22"
+        pid: "1100"
+        decode: { offset: 0, length: 2, type: int16, endian: big, scale: 0.01 }
+        unit: "mg"
+        state_class: measurement
+        accuracy_decimals: 2
+        update_interval: 300s
+      - key: inj_dev_cyl4
+        mode: "22"
+        pid: "1104"
+        decode: { offset: 0, length: 2, type: int16, endian: big, scale: 0.01 }
+        unit: "mg"
+        state_class: measurement
+        accuracy_decimals: 2
+        update_interval: 300s
+
+      - key: fuel_temp
+        mode: "22"
+        pid: "162D"
+        formula: "(a*256+b-2731)/10"
+        unit: "°C"
+        device_class: temperature
+        state_class: measurement
+        update_interval: 60s
+        publish: { deadband: 1 }
+
+      # Gas di scarico prima del turbo (sensore 1)
+      - key: egt_pre_turbo
+        mode: "22"
+        pid: "10FB"
+        formula: "(a*256+b-2731)/10"
+        unit: "°C"
+        device_class: temperature
+        state_class: measurement
+        update_interval: 10s
+        publish: { deadband: 5 }
+
+      # Pressione turbo assoluta reale e richiesta (hPa)
+      - key: boost_actual
+        mode: "22"
+        pid: "1057"
+        formula: "a*256+b"
+        unit: "hPa"
+        device_class: pressure
+        state_class: measurement
+        update_interval: 3s
+        publish: { min_interval: 3s, deadband: 20 }
+      - key: boost_commanded
+        mode: "22"
+        pid: "1149"
+        formula: "a*256+b"
+        unit: "hPa"
+        device_class: pressure
+        state_class: measurement
+        update_interval: 3s
+        publish: { min_interval: 3s, deadband: 20 }
+
+      # Gasolio bruciato dall'ultima rigenerazione (L)
+      - key: dpf_fuel_since_regen
+        mode: "22"
+        pid: "115A"
+        formula: "(a*256+b)/100"
+        unit: "L"
+        state_class: measurement
+        accuracy_decimals: 2
+        update_interval: 120s
+
+      # Usura termica dell'olio (km) - quadro strumenti
+      - key: oil_thermal_wear
+        mode: "22"
+        pid: "224B"
+        pre_commands: ["ATSH714", "ATCRA77E"]
+        formula: "(a*256+b)*100"
+        unit: "km"
+        device_class: distance
+        state_class: measurement
+        update_interval: 600s
+
+      # ============ v9 - TRAZIONE 4x4 (Haldex: 70F -> risposta 779) ============
+      - key: haldex_duty            # inserimento trazione posteriore
+        mode: "22"
+        pid: "2BF3"
+        pre_commands: ["ATSH70F", "ATCRA779"]
+        formula: "a*100/254"
+        unit: "%"
+        state_class: measurement
+        accuracy_decimals: 0
+        update_interval: 10s
+      - key: wheel_speed_diff       # differenza velocita' avanti/dietro
+        mode: "22"
+        pid: "2BF0"
+        pre_commands: ["ATSH70F", "ATCRA779"]
+        formula: "(a*256+b)/10"
+        unit: "km/h"
+        state_class: measurement
+        accuracy_decimals: 1
+        update_interval: 10s
+      - key: wheel_speed_fl
+        mode: "22"
+        pid: "2B1B"
+        pre_commands: ["ATSH70F", "ATCRA779"]
+        formula: "(a*256+b)/10"
+        unit: "km/h"
+        state_class: measurement
+        accuracy_decimals: 1
+        update_interval: 20s
+      - key: wheel_speed_fr
+        mode: "22"
+        pid: "2B1C"
+        pre_commands: ["ATSH70F", "ATCRA779"]
+        formula: "(a*256+b)/10"
+        unit: "km/h"
+        state_class: measurement
+        accuracy_decimals: 1
+        update_interval: 20s
+      - key: wheel_speed_rl
+        mode: "22"
+        pid: "2B1D"
+        pre_commands: ["ATSH70F", "ATCRA779"]
+        formula: "(a*256+b)/10"
+        unit: "km/h"
+        state_class: measurement
+        accuracy_decimals: 1
+        update_interval: 20s
+      - key: wheel_speed_rr
+        mode: "22"
+        pid: "2B1E"
+        pre_commands: ["ATSH70F", "ATCRA779"]
+        formula: "(a*256+b)/10"
+        unit: "km/h"
+        state_class: measurement
+        accuracy_decimals: 1
+        update_interval: 20s
+      - key: haldex_current
+        mode: "22"
+        pid: "2BE6"
+        pre_commands: ["ATSH70F", "ATCRA779"]
+        formula: "(a*256+b)/1000"
+        unit: "A"
+        device_class: current
+        state_class: measurement
+        accuracy_decimals: 2
+        update_interval: 30s
+      - key: haldex_pwm
+        mode: "22"
+        pid: "2BE7"
+        pre_commands: ["ATSH70F", "ATCRA779"]
+        formula: "a"
+        unit: "%"
+        state_class: measurement
+        update_interval: 30s
+      - key: haldex_voltage
+        mode: "22"
+        pid: "2BE9"
+        pre_commands: ["ATSH70F", "ATCRA779"]
+        formula: "a/10"
+        unit: "V"
+        device_class: voltage
+        state_class: measurement
+        accuracy_decimals: 1
+        update_interval: 30s
+
+      # ============== v9 - CLIMA (centralina 746 -> risposta 7B0) ==============
+      - key: ac_compressor_load
+        mode: "22"
+        pid: "2604"
+        pre_commands: ["ATSH746", "ATCRA7B0"]
+        formula: "a/10"
+        unit: "Nm"
+        state_class: measurement
+        accuracy_decimals: 1
+        update_interval: 30s
+      - key: ac_refrigerant_pressure
+        mode: "22"
+        pid: "2605"
+        pre_commands: ["ATSH746", "ATCRA7B0"]
+        formula: "a*0.2"
+        unit: "bar"
+        device_class: pressure
+        state_class: measurement
+        accuracy_decimals: 1
+        update_interval: 30s
+      - key: ac_evaporator_temp     # aria fredda dopo l'evaporatore
+        mode: "22"
+        pid: "2612"
+        formula: "a*0.333"
+        pre_commands: ["ATSH746", "ATCRA7B0"]
+        unit: "°C"
+        device_class: temperature
+        state_class: measurement
+        accuracy_decimals: 1
+        update_interval: 30s
+      - key: climate_outside_temp
+        mode: "22"
+        pid: "2609"
+        pre_commands: ["ATSH746", "ATCRA7B0"]
+        formula: "a/2"
+        unit: "°C"
+        device_class: temperature
+        state_class: measurement
+        accuracy_decimals: 1
+        update_interval: 120s
+      - key: radiator_fan
+        mode: "22"
+        pid: "2606"
+        pre_commands: ["ATSH746", "ATCRA7B0"]
+        formula: "a*0.4"
+        unit: "%"
+        state_class: measurement
+        accuracy_decimals: 0
+        update_interval: 60s
+# HassBle - Skoda Yeti 2.0 TDI CR (CFH, EDC17 C46) 4x4 DSG 2014
+# Adattatore: Vgate iCar Pro BLE 4.0 (nome BLE "IOS-Vlink")
+# Va messo nella radice di un repository GitHub, con questo nome esatto: config.yaml
+#
 # ====================  CONFIG v7.1  (13/12/2026)  ===================
 #
 # Storico versioni:
