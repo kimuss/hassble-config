@@ -2,7 +2,7 @@
 # Adattatore: Vgate iCar Pro BLE 4.0 (nome BLE "IOS-Vlink")
 # Va messo nella radice di un repository GitHub, con questo nome esatto: config.yaml
 #
-# ====================  CONFIG v5  (12/12/2026)  ====================
+# ====================  CONFIG v6  (13/12/2026)  ====================
 #
 # Storico versioni:
 #   v1  primi 18 sensori, UUID iCar Pro (18F0 / 2AF0 / 2AF1)
@@ -15,6 +15,8 @@
 #       percentuali arrotondate all'intero
 #   v5  tolto o2_s1_raw (lambda sempre 0, anche in Car Scanner);
 #       heartbeat 30s su giri/velocita/MAF/carico per i calcoli in HA
+#   v6  ATAT2 (timeout adattivo) e ATCRA7E8 (solo centralina motore);
+#       se dopo l'aggiornamento non arrivano piu' dati, torna alla v5
 #
 # NB: la riga "version: 1" qui sotto e' la versione del FORMATO del
 #     file richiesta dall'app, NON la versione della configurazione.
@@ -41,7 +43,9 @@ devices:
       auto_connect: true
       # ATSP6 = CAN 11 bit 500 kbit/s (come rilevato da Car Scanner)
       # ATSH7E0 = tutte le richieste alla centralina motore
-      init_commands: ["ATZ", "ATE0", "ATL0", "ATS0", "ATH0", "ATSP6", "ATSH7E0"]
+      # ATAT2   = timeout adattivo aggressivo: risposte piu' rapide
+      # ATCRA7E8 = ascolta solo le risposte della centralina motore
+      init_commands: ["ATZ", "ATE0", "ATL0", "ATS0", "ATH0", "ATSP6", "ATAT2", "ATSH7E0", "ATCRA7E8"]
 
     sensors:
       # ---------------- Guida (aggiornamento rapido) ----------------
