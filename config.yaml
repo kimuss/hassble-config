@@ -2,7 +2,7 @@
 # Adattatore: Vgate iCar Pro BLE 4.0 (nome BLE "IOS-Vlink")
 # Va messo nella radice di un repository GitHub, con questo nome esatto: config.yaml
 #
-# ====================  CONFIG v6  (13/12/2026)  ====================
+# ====================  CONFIG v7  (13/12/2026)  ====================
 #
 # Storico versioni:
 #   v1  primi 18 sensori, UUID iCar Pro (18F0 / 2AF0 / 2AF1)
@@ -17,6 +17,14 @@
 #       heartbeat 30s su giri/velocita/MAF/carico per i calcoli in HA
 #   v6  ATAT2 (timeout adattivo) e ATCRA7E8 (solo centralina motore);
 #       se dopo l'aggiornamento non arrivano piu' dati, torna alla v5
+#   v7  dati dal log di Car Scanner (profilo EA189):
+#       + injection_quantity (1047) per un consumo come il computer di bordo
+#       + oil_temp (1169), dpf_diff_pressure (14F5) - da confermare
+#       + dpf_ash (178C), dpf_time_since_regen (115E)
+#       giri/velocita' ogni secondo con heartbeat 10s (serve per capire
+#       subito quando l'auto e' spenta); turbo e pedale ogni 2s
+#       se i valori arrivano "a scatti" o in ritardo: rimetti 2s su
+#       rpm/speed (e' il bluetooth che non ce la fa)
 #
 # NB: la riga "version: 1" qui sotto e' la versione del FORMATO del
 #     file richiesta dall'app, NON la versione della configurazione.
@@ -39,7 +47,7 @@ devices:
       service_uuid: "18F0"         # iCar Pro BLE
       tx_char_uuid: "2AF1"         # scrittura
       rx_char_uuid: "2AF0"         # notify
-      tx_delay: 50ms
+      tx_delay: 20ms
       auto_connect: true
       # ATSP6 = CAN 11 bit 500 kbit/s (come rilevato da Car Scanner)
       # ATSH7E0 = tutte le richieste alla centralina motore
@@ -49,20 +57,35 @@ devices:
 
     sensors:
       # ---------------- Guida (aggiornamento rapido) ----------------
+      # heartbeat 10s: anche a valore fermo HA riceve un dato ogni 10 s,
+      # cosi' il pacchetto capisce in ~25 s che l'auto e' stata spenta
       - key: rpm
         preset: rpm
-        update_interval: 2s
-        publish: { min_interval: 3s, deadband: 50, heartbeat: 30s }
+        update_interval: 1s
+        publish: { min_interval: 1s, deadband: 25, heartbeat: 10s }
 
       - key: speed
         preset: speed
+        update_interval: 1s
+        publish: { min_interval: 1s, deadband: 1, heartbeat: 10s }
+
+      # Quantita' iniettata (mg per iniezione) - UDS 22 1047 sulla 7E0.
+      # Al minimo 6,7 mg a 857 giri = 0,83 L/h: torna con il computer di bordo.
+      # Il pacchetto la usa per il consumo; se resta vuota usa la MAF.
+      - key: injection_quantity
+        mode: "22"
+        pid: "1047"
+        decode: { offset: 0, length: 2, type: int16, endian: big, scale: 0.01 }
+        unit: "mg"
+        state_class: measurement
+        accuracy_decimals: 2
         update_interval: 2s
-        publish: { min_interval: 3s, deadband: 2, heartbeat: 30s }
+        publish: { min_interval: 2s, deadband: 0.2, heartbeat: 30s }
 
       - key: engine_load
         preset: engine_load
-        update_interval: 5s
-        publish: { min_interval: 5s, deadband: 3, heartbeat: 30s }
+        update_interval: 3s
+        publish: { min_interval: 3s, deadband: 3, heartbeat: 30s }
 
       - key: boost_map
         mode: "01"
@@ -71,8 +94,8 @@ devices:
         unit: "kPa"
         device_class: pressure
         state_class: measurement
-        update_interval: 5s
-        publish: { min_interval: 5s, deadband: 5 }
+        update_interval: 2s
+        publish: { min_interval: 2s, deadband: 3 }
 
       - key: maf
         mode: "01"
@@ -198,8 +221,8 @@ devices:
         unit: "%"
         accuracy_decimals: 0
         state_class: measurement
-        update_interval: 5s
-        publish: { min_interval: 5s, deadband: 3 }
+        update_interval: 2s
+        publish: { min_interval: 2s, deadband: 3 }
 
       # ---------------- DPF - VAG EA189 (UDS 22 su 7E0) ----------------
       # Candidati della community per i motori EA189 (03L / EDC17).
@@ -251,3 +274,46 @@ devices:
         state_class: measurement
         accuracy_decimals: 1
         update_interval: 120s
+
+      # ---------------- Nuovi dal log Car Scanner EA189 (v7) ----------------
+      # Ceneri d'olio nel filtro: crescono piano per tutta la vita del DPF
+      - key: dpf_ash
+        mode: "22"
+        pid: "178C"
+        formula: "(a*256+b)/10"
+        unit: "g"
+        accuracy_decimals: 1
+        entity_category: diagnostic
+        update_interval: 600s
+
+      # Tempo di motore acceso dall'ultima rigenerazione (secondi -> minuti)
+      - key: dpf_time_since_regen
+        mode: "22"
+        pid: "115E"
+        decode: { offset: 0, length: 4, type: uint32, endian: big, scale: 0.0166667 }
+        unit: "min"
+        accuracy_decimals: 0
+        update_interval: 120s
+
+      # DA CONFERMARE con Car Scanner ("Differential pressure", hPa):
+      # al minimo il log dava 7. Se il valore non torna, dimmelo.
+      - key: dpf_diff_pressure
+        mode: "22"
+        pid: "14F5"
+        decode: { offset: 0, length: 2, type: int16, endian: big, scale: 1 }
+        unit: "hPa"
+        state_class: measurement
+        update_interval: 10s
+        publish: { min_interval: 10s, deadband: 2 }
+
+      # DA CONFERMARE con Car Scanner ("Engine oil temperature"):
+      # nel log 56 °C con liquido a 37 °C (pompa acqua spenta a freddo).
+      - key: oil_temp
+        mode: "22"
+        pid: "1169"
+        formula: "(a*256+b-2731)/10"
+        unit: "°C"
+        device_class: temperature
+        state_class: measurement
+        update_interval: 30s
+        publish: { deadband: 1 }
