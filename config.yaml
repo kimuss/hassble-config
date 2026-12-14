@@ -2,7 +2,7 @@
 # Adattatore: Vgate iCar Pro BLE 4.0 (nome BLE "IOS-Vlink")
 # Va messo nella radice di un repository GitHub, con questo nome esatto: config.yaml
 #
-# ====================  CONFIG v9.4  (14/12/2026)  ===================
+# ====================  CONFIG v9.5  (14/12/2026)  ===================
 #
 # Storico versioni:
 #   v1  primi 18 sensori, UUID iCar Pro (18F0 / 2AF0 / 2AF1)
@@ -73,6 +73,21 @@
 #         "turbo reale" nella pagina Motore
 #       - A/C: carico del compressore ogni 5 s (era 30 s), cosi' l'accensione
 #         dell'aria condizionata si vede subito
+#   v9.5 ALLEGGERITO e piu' reattivo dove serve:
+#       - tolte 3 letture: km dalla cancellazione errori ed errore EGR (non
+#         usati) e boost_actual 1057 (mai verificato sotto carico: "turbo
+#         reale" ora usa boost_map, lo stesso dato del cruscotto)
+#       - piu' lente (solo riquadri): pedale 10 s, quantita' iniettata 30 s,
+#         turbo richiesto 5 s, alette turbo / gas di scarico / pressione DPF
+#         30 s, pressione gasolio / uscita DPF 60 s, aria aspirata / EGR /
+#         stati DPF 120 s, carburante e autonomia 120 s, dettagli Haldex
+#         (corrente, PWM, tensione, temperature) 300 s, pressione gas e aria
+#         evaporatore A/C 120 s
+#       - piu' veloci: inserimento Haldex e differenza avanti/dietro ogni 5 s
+#         (spia 4x4 piu' reattiva), quattro ruote ogni 10 s
+#       Ogni lettura di Haldex, clima o quadro costa fino a 5 comandi (cambio
+#       di indirizzo e ritorno al motore): se giri e velocita' rallentano,
+#       riporta le quattro ruote a 20 s
 #
 # NB: la riga "version: 1" qui sotto e' la versione del FORMATO del
 #     file richiesta dall'app, NON la versione della configurazione.
@@ -150,8 +165,8 @@ devices:
         unit: "mg"
         state_class: measurement
         accuracy_decimals: 2
-        update_interval: 5s
-        publish: { min_interval: 5s, deadband: 0.3 }
+        update_interval: 30s      # v9.5
+        publish: { min_interval: 30s, deadband: 0.3 }
 
       # Coppia motore (Nm) - UDS 22 1047
       - key: engine_torque
@@ -198,8 +213,8 @@ devices:
         unit: "bar"
         device_class: pressure
         state_class: measurement
-        update_interval: 10s
-        publish: { min_interval: 10s, deadband: 20 }
+        update_interval: 60s      # v9.5
+        publish: { min_interval: 60s, deadband: 20 }
 
       # ---------------- Temperature ----------------
       - key: coolant_temp
@@ -208,7 +223,7 @@ devices:
 
       - key: intake_air_temp
         preset: intake_air_temp
-        update_interval: 30s
+        update_interval: 120s      # v9.5
 
       - key: ambient_temp
         preset: ambient_temp        # PID 46: se resta vuoto, non e' supportato
@@ -237,16 +252,6 @@ devices:
         unit: "kPa"
         device_class: pressure
         state_class: measurement
-        entity_category: diagnostic
-        update_interval: 300s
-
-      - key: km_since_dtc_clear
-        mode: "01"
-        pid: "31"
-        formula: "a*256+b"
-        unit: "km"
-        device_class: distance
-        state_class: total_increasing
         entity_category: diagnostic
         update_interval: 300s
 
@@ -287,18 +292,7 @@ devices:
         unit: "%"
         accuracy_decimals: 0
         state_class: measurement
-        update_interval: 30s     # v9.2: era 10 s
-        publish: { deadband: 3 }
-
-      - key: egr_error
-        mode: "01"
-        pid: "2D"
-        formula: "a*100/128-100"
-        unit: "%"
-        accuracy_decimals: 0
-        state_class: measurement
-        entity_category: diagnostic
-        update_interval: 60s     # v9.2: era 10 s
+        update_interval: 120s      # v9.5
         publish: { deadband: 3 }
 
       - key: accelerator_pedal
@@ -308,8 +302,8 @@ devices:
         unit: "%"
         accuracy_decimals: 0
         state_class: measurement
-        update_interval: 2s
-        publish: { min_interval: 2s, deadband: 3 }
+        update_interval: 10s      # v9.5
+        publish: { min_interval: 10s, deadband: 3 }
 
       # ---------------- DPF - VAG EA189 (UDS 22 su 7E0) ----------------
       # Candidati della community per i motori EA189 (03L / EDC17).
@@ -349,7 +343,7 @@ devices:
         unit: "°C"
         device_class: temperature
         state_class: measurement
-        update_interval: 15s
+        update_interval: 60s      # v9.5
         publish: { deadband: 5 }
 
       # Km dall'ultima rigenerazione: verificato a 32 bit sulla tua Yeti
@@ -391,8 +385,8 @@ devices:
         decode: { offset: 0, length: 2, type: int16, endian: big, scale: 1 }
         unit: "hPa"
         state_class: measurement
-        update_interval: 10s
-        publish: { min_interval: 10s, deadband: 2 }
+        update_interval: 30s      # v9.5
+        publish: { min_interval: 30s, deadband: 2 }
 
       # Temperatura olio motore - UDS 22 11BE (confermata: 67,3 °C)
       - key: oil_temp
@@ -438,7 +432,7 @@ devices:
         device_class: volume_storage
         state_class: measurement
         accuracy_decimals: 1
-        update_interval: 60s
+        update_interval: 120s      # v9.5
 
       # Autonomia mostrata dal computer di bordo (km) - 2294
       - key: fuel_range
@@ -449,7 +443,7 @@ devices:
         unit: "km"
         device_class: distance
         state_class: measurement
-        update_interval: 60s
+        update_interval: 120s      # v9.5
 
       # =================== v9 - MOTORE (centralina 7E0) ===================
       # Deviazione della quantita' iniettata per cilindro (mg): valori
@@ -505,19 +499,11 @@ devices:
         unit: "°C"
         device_class: temperature
         state_class: measurement
-        update_interval: 10s
+        update_interval: 30s      # v9.5
         publish: { deadband: 5 }
 
-      # Pressione turbo assoluta reale e richiesta (hPa)
-      - key: boost_actual
-        mode: "22"
-        pid: "1057"
-        formula: "a*256+b"
-        unit: "hPa"
-        device_class: pressure
-        state_class: measurement
-        update_interval: 3s      # v9.4: solo "turbo reale" (pagina Motore)
-        publish: { min_interval: 3s, deadband: 20 }
+      # Turbo richiesto dalla centralina (hPa assoluti), confrontato con il
+      # turbo reale (PID 0B) per l'avviso "turbo in difficolta'"
       - key: boost_commanded
         mode: "22"
         pid: "1149"
@@ -525,8 +511,8 @@ devices:
         unit: "hPa"
         device_class: pressure
         state_class: measurement
-        update_interval: 3s
-        publish: { min_interval: 3s, deadband: 20 }
+        update_interval: 5s      # v9.5
+        publish: { min_interval: 5s, deadband: 20 }
 
       # Gasolio bruciato dall'ultima rigenerazione (L)
       - key: dpf_fuel_since_regen
@@ -558,7 +544,8 @@ devices:
         unit: "%"
         state_class: measurement
         accuracy_decimals: 0
-        update_interval: 10s
+        update_interval: 5s      # v9.5
+        publish: { min_interval: 5s }
       - key: wheel_speed_diff       # differenza velocita' avanti/dietro
         mode: "22"
         pid: "2BF0"
@@ -567,7 +554,8 @@ devices:
         unit: "km/h"
         state_class: measurement
         accuracy_decimals: 1
-        update_interval: 10s
+        update_interval: 5s      # v9.5
+        publish: { min_interval: 5s }
       - key: wheel_speed_fl
         mode: "22"
         pid: "2B1B"
@@ -576,7 +564,7 @@ devices:
         unit: "km/h"
         state_class: measurement
         accuracy_decimals: 1
-        update_interval: 20s
+        update_interval: 10s      # v9.5
       - key: wheel_speed_fr
         mode: "22"
         pid: "2B1C"
@@ -585,7 +573,7 @@ devices:
         unit: "km/h"
         state_class: measurement
         accuracy_decimals: 1
-        update_interval: 20s
+        update_interval: 10s      # v9.5
       - key: wheel_speed_rl
         mode: "22"
         pid: "2B1D"
@@ -594,7 +582,7 @@ devices:
         unit: "km/h"
         state_class: measurement
         accuracy_decimals: 1
-        update_interval: 20s
+        update_interval: 10s      # v9.5
       - key: wheel_speed_rr
         mode: "22"
         pid: "2B1E"
@@ -603,7 +591,7 @@ devices:
         unit: "km/h"
         state_class: measurement
         accuracy_decimals: 1
-        update_interval: 20s
+        update_interval: 10s      # v9.5
       - key: haldex_current
         mode: "22"
         pid: "2BE6"
@@ -613,7 +601,7 @@ devices:
         device_class: current
         state_class: measurement
         accuracy_decimals: 2
-        update_interval: 30s
+        update_interval: 300s      # v9.5
       - key: haldex_pwm
         mode: "22"
         pid: "2BE7"
@@ -621,7 +609,7 @@ devices:
         formula: "a"
         unit: "%"
         state_class: measurement
-        update_interval: 30s
+        update_interval: 300s      # v9.5
       - key: haldex_voltage
         mode: "22"
         pid: "2BE9"
@@ -631,7 +619,7 @@ devices:
         device_class: voltage
         state_class: measurement
         accuracy_decimals: 1
-        update_interval: 30s
+        update_interval: 300s      # v9.5
 
       # ============== v9 - CLIMA (centralina 746 -> risposta 7B0) ==============
       - key: ac_compressor_load
@@ -653,7 +641,7 @@ devices:
         device_class: pressure
         state_class: measurement
         accuracy_decimals: 1
-        update_interval: 30s
+        update_interval: 120s      # v9.5
       - key: ac_evaporator_temp     # aria fredda dopo l'evaporatore
         mode: "22"
         pid: "2612"
@@ -663,7 +651,7 @@ devices:
         device_class: temperature
         state_class: measurement
         accuracy_decimals: 1
-        update_interval: 30s
+        update_interval: 120s      # v9.5
       # ventola radiatore: dalla centralina motore (1116), stesso valore del
       # clima ma senza cambiare indirizzo (v9.3; prima era 746/2606)
       - key: radiator_fan
@@ -685,7 +673,7 @@ devices:
         unit: "%"
         state_class: measurement
         accuracy_decimals: 0
-        update_interval: 10s
+        update_interval: 30s      # v9.5
         publish: { deadband: 2 }
       - key: turbo_vane_actual
         mode: "22"
@@ -694,7 +682,7 @@ devices:
         unit: "%"
         state_class: measurement
         accuracy_decimals: 0
-        update_interval: 10s
+        update_interval: 30s      # v9.5
         publish: { deadband: 2 }
 
       # Liquido in uscita dal radiatore: resta freddo finche' il termostato
@@ -756,19 +744,19 @@ devices:
         pid: "115B"
         formula: "a"
         entity_category: diagnostic
-        update_interval: 60s
+        update_interval: 120s      # v9.5
       - key: dpf_service_regen
         mode: "22"
         pid: "115C"
         formula: "a"
         entity_category: diagnostic
-        update_interval: 60s
+        update_interval: 120s      # v9.5
       - key: dpf_regen_lock
         mode: "22"
         pid: "11C1"
         formula: "a"
         entity_category: diagnostic
-        update_interval: 60s
+        update_interval: 120s      # v9.5
 
       # =================== v9.3 - HALDEX (70F) ===================
       # Temperature (valore a 16 bit al contrario: prima il byte basso)
@@ -781,7 +769,7 @@ devices:
         device_class: temperature
         state_class: measurement
         accuracy_decimals: 0
-        update_interval: 60s
+        update_interval: 300s      # v9.5
         publish: { deadband: 1 }
       - key: haldex_temp            # centralina/olio Haldex
         mode: "22"
@@ -792,7 +780,7 @@ devices:
         device_class: temperature
         state_class: measurement
         accuracy_decimals: 0
-        update_interval: 60s
+        update_interval: 300s      # v9.5
         publish: { deadband: 1 }
 
       # =================== v9.3 - QUADRO (714) ===================
