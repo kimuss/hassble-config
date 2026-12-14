@@ -2,7 +2,7 @@
 # Adattatore: Vgate iCar Pro BLE 4.0 (nome BLE "IOS-Vlink")
 # Va messo nella radice di un repository GitHub, con questo nome esatto: config.yaml
 #
-# ====================  CONFIG v9.5  (14/12/2026)  ===================
+# ====================  CONFIG v9.5.1 (14/12/2026)  ===================
 #
 # Storico versioni:
 #   v1  primi 18 sensori, UUID iCar Pro (18F0 / 2AF0 / 2AF1)
@@ -140,7 +140,8 @@ devices:
         mode: "22"
         pid: "100D"
         formula: "a"
-        state_class: measurement
+        # niente state_class: e' un numero di marcia, non serve allo storico
+        # (v9.5.1: toglie l'avviso "state_class set but unit is missing")
         accuracy_decimals: 0
         update_interval: 1s
         publish: { min_interval: 1s, heartbeat: 10s }
