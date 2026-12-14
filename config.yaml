@@ -2,7 +2,7 @@
 # Adattatore: Vgate iCar Pro BLE 4.0 (nome BLE "IOS-Vlink")
 # Va messo nella radice di un repository GitHub, con questo nome esatto: config.yaml
 #
-# ====================  CONFIG v9.2  (14/12/2026)  ===================
+# ====================  CONFIG v9.4  (14/12/2026)  ===================
 #
 # Storico versioni:
 #   v1  primi 18 sensori, UUID iCar Pro (18F0 / 2AF0 / 2AF1)
@@ -57,6 +57,22 @@
 #       - EGR comandato ogni 30 s, errore EGR ogni 60 s (solo riquadri)
 #       Se il chip del turbo diventa lento o resta a 0: rimetti boost_map
 #       a 2s (update_interval e min_interval) e avvisami
+#   v9.3 codici CONFERMATI con la registrazione del 14/12 alle 11:14:
+#       + gear (100D): marcia del cambio DSG, ogni secondo
+#       + alette del turbo comandate/reali (117E/11CC)
+#       + liquido in uscita dal radiatore (1626), livello olio e livello
+#         minimo (11BC/11BD), tempo candelette (111F)
+#       + durata rigenerazione DPF (1347) e tre stati DPF (115B/115C/11C1)
+#       + temperature Haldex: dischi frizione e centralina (2BE4/2BF1)
+#       + consumo medio del computer di bordo (quadro, 2299)
+#       - radiator_fan ora dalla centralina motore (1116): stesso dato,
+#         ma senza cambiare indirizzo verso il clima
+#   v9.4 - turbo: torna boost_map (PID 0B) ogni 2 s come dato principale.
+#         Il codice 1057 e' stato verificato solo al minimo e nel cruscotto
+#         restava fermo a 0,1 bar; ora e' di nuovo ogni 3 s, solo per
+#         "turbo reale" nella pagina Motore
+#       - A/C: carico del compressore ogni 5 s (era 30 s), cosi' l'accensione
+#         dell'aria condizionata si vede subito
 #
 # NB: la riga "version: 1" qui sotto e' la versione del FORMATO del
 #     file richiesta dall'app, NON la versione della configurazione.
@@ -103,6 +119,17 @@ devices:
         update_interval: 1s
         publish: { min_interval: 1s, deadband: 1, heartbeat: 10s }
 
+      # Marcia del cambio DSG, letta dalla centralina motore - UDS 22 100D
+      # 0 = nessuna marcia innestata (P, N, fermo), 1-6 = marcia (v9.3)
+      - key: gear
+        mode: "22"
+        pid: "100D"
+        formula: "a"
+        state_class: measurement
+        accuracy_decimals: 0
+        update_interval: 1s
+        publish: { min_interval: 1s, heartbeat: 10s }
+
       # Consumo istantaneo calcolato dalla centralina (L/h) - UDS 22 111A.
       # E' lo stesso dato di Car Scanner "[ECM] Instant fuel flow".
       - key: fuel_rate
@@ -143,7 +170,7 @@ devices:
         update_interval: 15s
         publish: { min_interval: 15s, deadband: 3, heartbeat: 60s }
 
-      # turbo (PID 0B): solo riserva, il dato principale e' boost_actual (v9.2)
+      # turbo (PID 0B): dato principale per il cruscotto (v9.4)
       - key: boost_map
         mode: "01"
         pid: "0B"
@@ -151,8 +178,8 @@ devices:
         unit: "kPa"
         device_class: pressure
         state_class: measurement
-        update_interval: 60s
-        publish: { min_interval: 60s, deadband: 3 }
+        update_interval: 2s
+        publish: { min_interval: 2s, deadband: 3 }
 
       - key: maf
         mode: "01"
@@ -489,8 +516,8 @@ devices:
         unit: "hPa"
         device_class: pressure
         state_class: measurement
-        update_interval: 2s      # v9.2: dato principale del turbo
-        publish: { min_interval: 2s, deadband: 20 }
+        update_interval: 3s      # v9.4: solo "turbo reale" (pagina Motore)
+        publish: { min_interval: 3s, deadband: 20 }
       - key: boost_commanded
         mode: "22"
         pid: "1149"
@@ -615,7 +642,8 @@ devices:
         unit: "Nm"
         state_class: measurement
         accuracy_decimals: 1
-        update_interval: 30s
+        update_interval: 5s      # v9.4: era 30 s, l'A/C arrivava in ritardo
+        publish: { min_interval: 5s }
       - key: ac_refrigerant_pressure
         mode: "22"
         pid: "2605"
@@ -636,12 +664,145 @@ devices:
         state_class: measurement
         accuracy_decimals: 1
         update_interval: 30s
+      # ventola radiatore: dalla centralina motore (1116), stesso valore del
+      # clima ma senza cambiare indirizzo (v9.3; prima era 746/2606)
       - key: radiator_fan
         mode: "22"
-        pid: "2606"
-        pre_commands: ["ATSH746", "ATCRA7B0"]
-        formula: "a*0.4"
+        pid: "1116"
+        formula: "(a*256+b)/100"
         unit: "%"
         state_class: measurement
         accuracy_decimals: 0
         update_interval: 60s
+
+      # =================== v9.3 - MOTORE (centralina 7E0) ===================
+      # Alette del turbo a geometria variabile: comando e posizione reale.
+      # Se la reale non segue il comando, le alette si stanno incollando.
+      - key: turbo_vane_commanded
+        mode: "22"
+        pid: "117E"
+        formula: "(a*256+b)/100"
+        unit: "%"
+        state_class: measurement
+        accuracy_decimals: 0
+        update_interval: 10s
+        publish: { deadband: 2 }
+      - key: turbo_vane_actual
+        mode: "22"
+        pid: "11CC"
+        formula: "(a*256+b)/100"
+        unit: "%"
+        state_class: measurement
+        accuracy_decimals: 0
+        update_interval: 10s
+        publish: { deadband: 2 }
+
+      # Liquido in uscita dal radiatore: resta freddo finche' il termostato
+      # e' chiuso (la centralina lo vuole a 80 °C)
+      - key: radiator_out_temp
+        mode: "22"
+        pid: "1626"
+        formula: "(a*256+b-2731)/10"
+        unit: "°C"
+        device_class: temperature
+        state_class: measurement
+        accuracy_decimals: 0
+        update_interval: 30s
+        publish: { deadband: 1 }
+
+      # Livello olio misurato dal sensore nella coppa e livello minimo (mm).
+      # In marcia oscilla: il valore affidabile e' quello da fermo.
+      - key: oil_level
+        mode: "22"
+        pid: "11BC"
+        formula: "(a*256+b)*0.004"
+        unit: "mm"
+        state_class: measurement
+        accuracy_decimals: 1
+        update_interval: 120s
+      - key: oil_level_min
+        mode: "22"
+        pid: "11BD"
+        formula: "(a*256+b)*0.004"
+        unit: "mm"
+        state_class: measurement
+        accuracy_decimals: 1
+        update_interval: 120s
+
+      # Tempo di preriscaldamento delle candelette (ms) all'ultimo avvio
+      - key: glow_time
+        mode: "22"
+        pid: "111F"
+        formula: "(a*256+b)*100"
+        unit: "ms"
+        state_class: measurement
+        accuracy_decimals: 0
+        update_interval: 600s
+
+      # Durata della rigenerazione DPF (minuti)
+      - key: dpf_regen_duration
+        mode: "22"
+        pid: "1347"
+        decode: { offset: 0, length: 4, type: uint32, endian: big, scale: 0.000166667 }
+        unit: "min"
+        state_class: measurement
+        accuracy_decimals: 1
+        update_interval: 30s
+
+      # Stati della rigenerazione (0 = niente): servono a capire cosa
+      # cambia durante una rigenerazione, poi decidiamo come usarli
+      - key: dpf_regen_request
+        mode: "22"
+        pid: "115B"
+        formula: "a"
+        entity_category: diagnostic
+        update_interval: 60s
+      - key: dpf_service_regen
+        mode: "22"
+        pid: "115C"
+        formula: "a"
+        entity_category: diagnostic
+        update_interval: 60s
+      - key: dpf_regen_lock
+        mode: "22"
+        pid: "11C1"
+        formula: "a"
+        entity_category: diagnostic
+        update_interval: 60s
+
+      # =================== v9.3 - HALDEX (70F) ===================
+      # Temperature (valore a 16 bit al contrario: prima il byte basso)
+      - key: haldex_disc_temp       # dischi della frizione Haldex
+        mode: "22"
+        pid: "2BE4"
+        pre_commands: ["ATSH70F", "ATCRA779"]
+        formula: "(b*256+a)/100-227.67"
+        unit: "°C"
+        device_class: temperature
+        state_class: measurement
+        accuracy_decimals: 0
+        update_interval: 60s
+        publish: { deadband: 1 }
+      - key: haldex_temp            # centralina/olio Haldex
+        mode: "22"
+        pid: "2BF1"
+        pre_commands: ["ATSH70F", "ATCRA779"]
+        formula: "(b*256+a)/100-227.67"
+        unit: "°C"
+        device_class: temperature
+        state_class: measurement
+        accuracy_decimals: 0
+        update_interval: 60s
+        publish: { deadband: 1 }
+
+      # =================== v9.3 - QUADRO (714) ===================
+      # Consumo medio del computer di bordo in L/100 km (in HA diventa km/L)
+      - key: dash_avg_consumption
+        mode: "22"
+        pid: "2299"
+        pre_commands: ["ATSH714", "ATCRA77E"]
+        formula: "(a*256+b)/10"
+        unit: "L/100km"
+        state_class: measurement
+        accuracy_decimals: 1
+        update_interval: 300s
